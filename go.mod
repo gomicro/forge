@@ -1,6 +1,6 @@
 module github.com/gomicro/forge
 
-go 1.23.3
+go 1.26
 
 require (
 	github.com/gomicro/scribe v0.0.0-20250818044048-c8eae6079552
