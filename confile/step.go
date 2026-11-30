@@ -28,16 +28,18 @@ type Step struct {
 
 // RunOptions carries shared execution settings through the entire step graph.
 type RunOptions struct {
-	Steps       map[string]*Step
-	ProjectEnvs map[string]string
-	Vars        *vars.Vars
-	Scriber     scribe.Scriber
-	Stdin       io.Reader
-	Stderr      io.Writer
-	SkipPre     bool
-	SkipPost    bool
-	Recursive   bool
-	Verbose     bool
+	Steps        map[string]*Step
+	ProjectEnvs  map[string]string
+	Shell        string
+	Vars         *vars.Vars
+	Scriber      scribe.Scriber
+	Stdin        io.Reader
+	Stderr       io.Writer
+	IgnoreErrors bool
+	SkipPre      bool
+	SkipPost     bool
+	Recursive    bool
+	Verbose      bool
 }
 
 // Execute runs the step and its dependencies using the supplied settings.
@@ -106,6 +108,8 @@ func (s *Step) executeSteps(ctx context.Context, execList []string, options RunO
 		childOptions.SkipPost = false
 	}
 
+	var failures []error
+
 	for _, stepName := range execList {
 		step, ok := options.Steps[stepName]
 		if !ok {
@@ -114,11 +118,16 @@ func (s *Step) executeSteps(ctx context.Context, execList []string, options RunO
 
 		err := step.Execute(ctx, stepName, childOptions)
 		if err != nil {
-			return fmt.Errorf("executeSteps: executing step %s: %w", stepName, err)
+			err = fmt.Errorf("executeSteps: executing step %s: %w", stepName, err)
+			if !options.IgnoreErrors {
+				return err
+			}
+
+			failures = append(failures, err)
 		}
 	}
 
-	return nil
+	return errors.Join(failures...)
 }
 
 func executeCmd(ctx context.Context, command string, stepEnvs map[string]string, options RunOptions) error {
@@ -126,7 +135,7 @@ func executeCmd(ctx context.Context, command string, stepEnvs map[string]string,
 	scrb := options.Scriber
 	scrb.Print(fmt.Sprintf("$ %s", cmdString))
 
-	cmd := exec.CommandContext(ctx, "bash", "-c", cmdString)
+	cmd := shellCommand(ctx, options.Shell, cmdString)
 	cmd.Stdin = options.Stdin
 	if cmd.Stdin == nil {
 		cmd.Stdin = os.Stdin
@@ -205,6 +214,14 @@ func executeCmd(ctx context.Context, command string, stepEnvs map[string]string,
 	}
 
 	return nil
+}
+
+func shellCommand(ctx context.Context, shell, command string) *exec.Cmd {
+	if shell == "" {
+		shell = "bash"
+	}
+
+	return exec.CommandContext(ctx, shell, "-c", command)
 }
 
 type lineWriter struct {

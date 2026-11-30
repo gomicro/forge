@@ -24,6 +24,27 @@ type File struct {
 	Vars    *vars.Vars        `yaml:"-"`
 }
 
+// InvalidConfigError reports a YAML or semantic configuration error.
+type InvalidConfigError struct {
+	err error
+}
+
+func (e *InvalidConfigError) Error() string {
+	if e == nil || e.err == nil {
+		return "invalid config"
+	}
+
+	return e.err.Error()
+}
+
+func (e *InvalidConfigError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+
+	return e.err
+}
+
 // Parse reads and validates the config file at path. It does not consult git,
 // so Vars is nil until ResolveVars is called.
 func Parse(path string) (*File, error) {
@@ -80,16 +101,18 @@ func parse(b []byte) (*File, error) {
 	var conf File
 	err := yaml.Unmarshal(b, &conf)
 	if err != nil {
-		return nil, fmt.Errorf("unmarshaling: %w", err)
+		return nil, &InvalidConfigError{err: fmt.Errorf("unmarshaling: %w", err)}
 	}
 
 	if conf.Project == nil {
-		return nil, errors.New("missing required project block")
+		err = errors.New("missing required project block")
+		return nil, &InvalidConfigError{err: err}
 	}
 
 	problems := validate(&conf)
 	if len(problems) > 0 {
-		return nil, fmt.Errorf("invalid config:\n  - %s", strings.Join(problems, "\n  - "))
+		err = fmt.Errorf("invalid config:\n  - %s", strings.Join(problems, "\n  - "))
+		return nil, &InvalidConfigError{err: err}
 	}
 
 	return &conf, nil
