@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +55,13 @@ func init() {
 		fmt.Printf("Error setting up: %s\n", err)
 		os.Exit(1)
 	}
+
+	RootCmd.PersistentFlags().Bool("ignore-errors", false, "continue after failed steps and report errors at the end")
+	err = viper.BindPFlag("ignore-errors", RootCmd.PersistentFlags().Lookup("ignore-errors"))
+	if err != nil {
+		fmt.Printf("Error setting up: %s\n", err)
+		os.Exit(1)
+	}
 }
 
 func initEnvs() {
@@ -67,7 +75,8 @@ var RootCmd = &cobra.Command{
 
 Steps are defined under the steps: key in forge.yaml. Each step can run a shell command,
 reference sub-steps, or define pre/post hooks. Pass --verbose to see each command as it runs.
-Hook-skipping flags apply to named steps; pass --recursive to also apply them to nested steps.`,
+Hook-skipping flags apply to named steps; pass --recursive to also apply them to nested steps.
+Pass --ignore-errors to continue with later steps after a failure and report failures when execution ends.`,
 	Args:              cobra.MinimumNArgs(1),
 	RunE:              rootFunc,
 	ValidArgsFunction: validArgsFunc,
@@ -87,6 +96,14 @@ func Execute() {
 // reportError writes err to w and returns the exit code the process should
 // use, propagating a failed command's own exit code when one is available.
 func reportError(err error, w io.Writer) int {
+	var configErr *invalidConfigRunError
+	if errors.As(err, &configErr) {
+		fmt.Fprintln(w, "Error: forge.yaml is invalid; no steps were run.")
+		fmt.Fprintf(w, "%v\n", configErr.configErr)
+
+		return 1
+	}
+
 	fmt.Fprintf(w, "Error: %v\n", err)
 
 	var exitErr *exec.ExitError
@@ -95,6 +112,18 @@ func reportError(err error, w io.Writer) int {
 	}
 
 	return 1
+}
+
+type invalidConfigRunError struct {
+	configErr *confile.InvalidConfigError
+}
+
+func (e *invalidConfigRunError) Error() string {
+	return e.configErr.Error()
+}
+
+func (e *invalidConfigRunError) Unwrap() error {
+	return e.configErr
 }
 
 var forgeTheme = &scribe.Theme{
@@ -124,6 +153,11 @@ func rootFunc(cmd *cobra.Command, args []string) error {
 
 	conf, err := confile.Parse(confile.DefaultPath)
 	if err != nil {
+		var configErr *confile.InvalidConfigError
+		if errors.As(err, &configErr) {
+			return &invalidConfigRunError{configErr: configErr}
+		}
+
 		return fmt.Errorf("loading config: %w", err)
 	}
 
@@ -145,27 +179,45 @@ func rootFunc(cmd *cobra.Command, args []string) error {
 	}
 
 	options := confile.RunOptions{
-		Steps:       conf.Steps,
-		ProjectEnvs: conf.Envs,
-		Vars:        conf.Vars,
-		Scriber:     scrb,
-		Stdin:       os.Stdin,
-		SkipPre:     viper.GetBool("solo") || viper.GetBool("no-pre"),
-		SkipPost:    viper.GetBool("solo") || viper.GetBool("no-post"),
-		Recursive:   viper.GetBool("recursive"),
-		Verbose:     verbose,
+		Steps:        conf.Steps,
+		ProjectEnvs:  conf.Envs,
+		Shell:        conf.Project.Shell,
+		Vars:         conf.Vars,
+		Scriber:      scrb,
+		Stdin:        os.Stdin,
+		IgnoreErrors: conf.Project.IgnoreErrors || viper.GetBool("ignore-errors"),
+		SkipPre:      viper.GetBool("solo") || viper.GetBool("no-pre"),
+		SkipPost:     viper.GetBool("solo") || viper.GetBool("no-post"),
+		Recursive:    viper.GetBool("recursive"),
+		Verbose:      verbose,
 	}
 
-	for _, s := range args {
-		err := conf.Steps[s].Execute(cmd.Context(), s, options)
-		if err != nil {
-			return fmt.Errorf("executing step %v: %w", s, err)
-		}
+	err = executeNamedSteps(cmd.Context(), args, conf.Steps, options)
+	if err != nil {
+		return err
 	}
 
 	fmt.Fprintln(writer)
 
 	return nil
+}
+
+func executeNamedSteps(ctx context.Context, names []string, steps map[string]*confile.Step, options confile.RunOptions) error {
+	var failures []error
+
+	for _, name := range names {
+		err := steps[name].Execute(ctx, name, options)
+		if err != nil {
+			err = fmt.Errorf("executing step %v: %w", name, err)
+			if !options.IgnoreErrors {
+				return err
+			}
+
+			failures = append(failures, err)
+		}
+	}
+
+	return errors.Join(failures...)
 }
 
 func validArgsFunc(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
