@@ -52,8 +52,24 @@ func TestParseFile(t *testing.T) {
 		}
 
 		assert.Equal(t, "demo", conf.Project.Name)
+		assert.Empty(t, conf.Project.Shell)
+		assert.False(t, conf.Project.IgnoreErrors)
 		assert.Equal(t, "echo hi", conf.Steps["build"].Cmd)
 		assert.Nil(t, conf.Vars)
+	})
+
+	t.Run("parses project execution settings", func(t *testing.T) {
+		t.Parallel()
+
+		path := writeConfig(t, t.TempDir(), "project:\n  name: demo\n  shell: sh\n  ignore-errors: true\nsteps:\n  build:\n    cmd: echo hi\n")
+
+		conf, err := Parse(path)
+		if !assert.NoError(t, err) {
+			return
+		}
+
+		assert.Equal(t, "sh", conf.Project.Shell)
+		assert.True(t, conf.Project.IgnoreErrors)
 	})
 
 	t.Run("missing file", func(t *testing.T) {
@@ -165,6 +181,11 @@ func TestParse(t *testing.T) {
 			wantErr: "missing required project block",
 		},
 		{
+			name:    "malformed yaml",
+			input:   "project: [",
+			wantErr: "unmarshaling: yaml: line 1: did not find expected node content",
+		},
+		{
 			name:    "step references itself",
 			input:   "project:\n  name: demo\nsteps:\n  build:\n    steps: [build]\n",
 			wantErr: "invalid config:\n  - cycle detected: build -> build",
@@ -179,6 +200,9 @@ func TestParse(t *testing.T) {
 
 			if tt.wantErr != "" {
 				assert.EqualError(t, err, tt.wantErr)
+
+				var invalidConfigErr *InvalidConfigError
+				assert.ErrorAs(t, err, &invalidConfigErr)
 				assert.Nil(t, conf)
 				return
 			}
@@ -195,6 +219,8 @@ func TestFormatConfig(t *testing.T) {
 	input := []byte(`# project comment
 project:
     name: demo
+    shell: sh
+    ignore-errors: true
 steps:
     zed:
         cmd: echo zed
@@ -210,6 +236,8 @@ steps:
 	want := `# project comment
 project:
   name: demo
+  shell: sh
+  ignore-errors: true
 
 steps:
   alpha:

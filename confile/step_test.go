@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -140,6 +141,108 @@ func TestStepExecuteFailure(t *testing.T) {
 	assert.ErrorContains(t, err, "executing step fail")
 	assert.Contains(t, output.String(), "failure-output")
 	assert.NotContains(t, output.String(), "should-not-run")
+}
+
+func TestStepExecuteIgnoreErrors(t *testing.T) {
+	t.Parallel()
+
+	steps := map[string]*Step{
+		"root": {
+			Steps: []string{"group", "cmds-fail", "last"},
+		},
+		"group": {
+			Pre:  []string{"pre-fail", "pre-later"},
+			Cmd:  "printf 'group-body\\n'",
+			Post: []string{"post"},
+		},
+		"pre-fail": {
+			Cmd: "printf 'pre-failure\\n'; exit 3",
+		},
+		"pre-later": {
+			Cmd: "printf 'pre-later\\n'",
+		},
+		"cmds-fail": {
+			Cmds: []string{
+				"printf 'before-failure\\n'",
+				"exit 4",
+				"printf 'after-failure\\n'",
+			},
+		},
+		"post": {
+			Cmd: "printf 'post\\n'",
+		},
+		"last": {
+			Cmd: "printf 'last\\n'",
+		},
+	}
+
+	v := vars.Vars{}
+	var output bytes.Buffer
+	options := RunOptions{
+		Steps: steps, Vars: &v, Scriber: testScriber(t, &output), IgnoreErrors: true, Verbose: true,
+	}
+
+	err := steps["root"].Execute(context.Background(), "root", options)
+
+	assert.ErrorContains(t, err, "pre-fail")
+	assert.ErrorContains(t, err, "cmds-fail")
+	assert.Contains(t, output.String(), "pre-later")
+	assert.Contains(t, output.String(), "before-failure")
+	assert.Contains(t, output.String(), "last")
+	assert.NotContains(t, output.String(), "group-body")
+	assert.NotContains(t, output.String(), "post")
+	assert.NotContains(t, output.String(), "after-failure")
+
+	var exitErr *exec.ExitError
+	if assert.ErrorAs(t, err, &exitErr) {
+		assert.Equal(t, 3, exitErr.ExitCode())
+	}
+}
+
+func TestStepExecuteShell(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		shell string
+	}{
+		{name: "default bash"},
+		{name: "configured posix shell", shell: "sh"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			step := &Step{Cmd: "printf 'shell-ok\\n'"}
+			v := vars.Vars{}
+			var output bytes.Buffer
+			options := RunOptions{
+				Shell: tt.shell, Vars: &v, Scriber: testScriber(t, &output), Verbose: true,
+			}
+
+			err := step.Execute(context.Background(), "shell", options)
+
+			assert.NoError(t, err)
+			assert.Contains(t, output.String(), "shell-ok")
+		})
+	}
+}
+
+func TestStepExecuteMissingShell(t *testing.T) {
+	t.Parallel()
+
+	shell := filepath.Join(t.TempDir(), "missing-shell")
+	step := &Step{Cmd: "printf 'unreachable\\n'"}
+	v := vars.Vars{}
+	var output bytes.Buffer
+	options := RunOptions{
+		Shell: shell, Vars: &v, Scriber: testScriber(t, &output), Verbose: true,
+	}
+
+	err := step.Execute(context.Background(), "shell", options)
+
+	assert.ErrorContains(t, err, shell)
 }
 
 func TestStepExecuteEnvPrecedence(t *testing.T) {
