@@ -20,6 +20,7 @@ func init() {
 	cobra.OnInitialize(initEnvs)
 
 	RootCmd.AddCommand(config.ConfigCmd)
+	RootCmd.AddCommand(newSkillsCommand())
 
 	RootCmd.PersistentFlags().BoolP("verbose", "v", false, "show more verbose output")
 	err := viper.BindPFlag("verbose", RootCmd.PersistentFlags().Lookup("verbose"))
