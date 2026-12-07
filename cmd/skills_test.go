@@ -123,6 +123,21 @@ func TestSkillsCLI(t *testing.T) {
 	assert.Equal(t, source, got)
 	assert.Contains(t, output, filepath.Join("nested", "export", "forge", "SKILL.md"))
 
+	err = os.WriteFile(path, []byte("customized"), 0644)
+	assert.NoError(t, err)
+	output, err = runProcess(t, dir, binary, env, "skills", "dump", "--output-dir", "nested/export")
+	assert.Error(t, err, output)
+	assert.Contains(t, output, "--force")
+	got, err = os.ReadFile(path)
+	assert.NoError(t, err)
+	assert.Equal(t, "customized", string(got))
+
+	output, err = runProcess(t, dir, binary, env, "skills", "dump", "--output-dir", "nested/export", "--force")
+	assert.NoError(t, err, output)
+	got, err = os.ReadFile(path)
+	assert.NoError(t, err)
+	assert.Equal(t, source, got)
+
 	output, err = runProcess(t, dir, binary, env, "help", "skills", "dump")
 	assert.NoError(t, err, output)
 	assert.Contains(t, output, "--output-dir")
