@@ -61,6 +61,16 @@ func Parse(path string) (*File, error) {
 	return conf, nil
 }
 
+// ParseBytes parses and validates a configuration without reading a file.
+func ParseBytes(b []byte) (*File, error) {
+	conf, err := parse(b)
+	if err != nil {
+		return nil, fmt.Errorf("parsing config: %w", err)
+	}
+
+	return conf, nil
+}
+
 // ResolveVars populates Vars with the built-in template variables, reading git
 // metadata from the repository containing dir.
 func (f *File) ResolveVars(dir string) error {
@@ -143,14 +153,9 @@ func builtinVars(project, sha, branch, dir string) *vars.Vars {
 // Fmt marshals the config into yaml and writes it to path, replacing any
 // existing file.
 func (f *File) Fmt(path string) error {
-	b, err := yaml.Marshal(f)
+	b, err := f.Format()
 	if err != nil {
-		return fmt.Errorf("fmt: marshaling: %w", err)
-	}
-
-	b, err = formatConfig(b)
-	if err != nil {
-		return fmt.Errorf("fmt: formatting: %w", err)
+		return fmt.Errorf("fmt: formatting config: %w", err)
 	}
 
 	err = os.WriteFile(path, b, 0644)
@@ -159,6 +164,21 @@ func (f *File) Fmt(path string) error {
 	}
 
 	return nil
+}
+
+// Format returns the canonical YAML representation of the configuration.
+func (f *File) Format() ([]byte, error) {
+	b, err := yaml.Marshal(f)
+	if err != nil {
+		return nil, fmt.Errorf("format: marshaling: %w", err)
+	}
+
+	b, err = formatConfig(b)
+	if err != nil {
+		return nil, fmt.Errorf("format: formatting: %w", err)
+	}
+
+	return b, nil
 }
 
 // Exists reports whether a config file is present at path.
